@@ -1,5 +1,7 @@
 # AI Marketing Lead Engine & HubSpot CRM (n8n)
 
+<img width="1146" height="346" alt="image" src="https://github.com/user-attachments/assets/93c3f0bd-a713-4abb-87d7-15b942f89baf" />
+
 Production-oriented **n8n** workflow that ingests incoming marketing leads via an authenticated webhook, validates and normalizes payloads, routes async responses (`202 Accepted` / `400 Bad Request`), scores leads with **Google Gemini**, and performs an idempotent contact **upsert** into **HubSpot CRM** using a Service Key / App Token.
 
 ## Architecture & Flow
