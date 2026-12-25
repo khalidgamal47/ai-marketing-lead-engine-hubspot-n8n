@@ -1,0 +1,447 @@
+{
+  "name": "PROD: AI Marketing Lead Engine & HubSpot CRM",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "52256a6b-de7b-4802-a410-e4a412ee444c",
+      "name": "Webhook Intake (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        0
+      ],
+      "webhookId": "154192cb-cd99-4a2c-8db8-01a07d43f183",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TuqXtV2cYLdMC3iR",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst email = (body.email || '').trim().toLowerCase();\nconst fullName = (body.full_name || '').trim();\nconst company = (body.company || 'Unknown').trim();\nconst source = (body.source || 'Direct').trim();\nconst message = (body.message || '').trim();\nconst budget = body.budget || 'Not specified';\n\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nconst errors = [];\n\nif (!fullName) errors.push('Missing full_name');\nif (!email || !emailRegex.test(email)) errors.push('Invalid or missing email');\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    errors: errors.join(', '),\n    email,\n    firstname: fullName.split(' ')[0] || '',\n    lastname: fullName.split(' ').slice(1).join(' ') || '',\n    full_name: fullName,\n    company,\n    source,\n    budget,\n    message,\n    received_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "7aff4251-cd49-4df9-ad3d-1eae7ce2f928",
+      "name": "Validate & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-valid-payload",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "19ceb8ef-58bf-421a-ab0b-85f2d2db9c51",
+      "name": "Is Payload Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -192,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"status\": \"accepted\",\n  \"email\": \"{{ $json.email }}\",\n  \"message\": \"Lead queued for AI qualification and CRM sync\"\n}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "1a8905cc-ea13-4a4f-ac1c-94bff8ea92b1",
+      "name": "Respond 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        64,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ai-prompt",
+              "name": "ai_prompt",
+              "value": "=You are a B2B Marketing Lead Qualification AI. Return ONLY valid JSON with no markdown:\n\nName: {{ $('Validate & Normalize').item.json.full_name }}\nCompany: {{ $('Validate & Normalize').item.json.company }}\nSource: {{ $('Validate & Normalize').item.json.source }}\nBudget: {{ $('Validate & Normalize').item.json.budget }}\nMessage: {{ $('Validate & Normalize').item.json.message }}\n\nFormat:\n{\n  \"lead_score\": 85,\n  \"intent\": \"high\",\n  \"summary\": \"One crisp sentence\",\n  \"recommended_action\": \"Next step\"\n}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fbc9c6ae-dd4d-452b-96b9-33965d5ff2c2",
+      "name": "Prepare AI Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        336,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3-flash-preview"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.ai_prompt }}"
+            }
+          ]
+        },
+        "jsonOutput": true,
+        "builtInTools": {},
+        "options": {
+          "maxOutputTokens": 1024,
+          "temperature": 0.2
+        }
+      },
+      "id": "6c7a1baf-b4d6-47c4-a896-dbc3dc46bdfd",
+      "name": "Score Lead with Gemini",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        560,
+        -96
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "JYEFoQI340xlES9g",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst raw = (item.content && item.content.parts && item.content.parts[0] && item.content.parts[0].text) || item.mergedResponse || '';\nlet parsed = null;\nlet ok = false;\ntry {\n  const txt = String(raw);\n  const cleaned = txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1);\n  parsed = JSON.parse(cleaned);\n  ok = true;\n} catch (e) {\n  parsed = {};\n}\nconst allowed = ['low', 'medium', 'high'];\nlet score = Number(parsed.lead_score);\nif (!Number.isFinite(score)) { score = 0; ok = false; }\nscore = Math.max(0, Math.min(100, Math.round(score)));\nlet intent = String(parsed.intent || '').toLowerCase();\nif (!allowed.includes(intent)) { intent = 'low'; ok = false; }\nreturn [{\n  json: {\n    lead_score: score,\n    intent,\n    summary: String(parsed.summary || 'AI scoring unavailable'),\n    recommended_action: String(parsed.recommended_action || 'Manual review'),\n    ai_valid: ok\n  }\n}];"
+      },
+      "id": "33441329-bc5d-4657-8c71-9d16ec41817b",
+      "name": "Parse & Validate AI JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "email": "={{ $('Validate & Normalize').item.json.email }}",
+        "additionalFields": {
+          "companyName": "={{ $('Validate & Normalize').item.json.company }}",
+          "firstName": "={{ $('Validate & Normalize').item.json.firstname }}",
+          "lastName": "={{ $('Validate & Normalize').item.json.lastname }}",
+          "message": "=AI lead score: {{ $json.lead_score }}/100 | Intent: {{ $json.intent }} | Summary: {{ $json.summary }} | Next step: {{ $json.recommended_action }}"
+        },
+        "options": {}
+      },
+      "id": "6b352208-9fb6-41df-b086-6a7d4fa75f06",
+      "name": "Upsert Contact in HubSpot",
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2,
+      "position": [
+        864,
+        -96
+      ],
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "vUGjt6mSmQjjoS2w",
+          "name": "HubSpot Service Key account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "log-status",
+              "name": "status",
+              "value": "synced_to_hubspot",
+              "type": "string"
+            },
+            {
+              "id": "log-score",
+              "name": "lead_score",
+              "value": "={{ $('Parse & Validate AI JSON').item.json.lead_score }}",
+              "type": "number"
+            },
+            {
+              "id": "log-aivalid",
+              "name": "ai_valid",
+              "value": "={{ $('Parse & Validate AI JSON').item.json.ai_valid }}",
+              "type": "boolean"
+            },
+            {
+              "id": "log-email",
+              "name": "email",
+              "value": "={{ $('Validate & Normalize').item.json.email }}",
+              "type": "string"
+            },
+            {
+              "id": "log-source",
+              "name": "source",
+              "value": "={{ $('Validate & Normalize').item.json.source }}",
+              "type": "string"
+            },
+            {
+              "id": "log-ts",
+              "name": "processed_at",
+              "value": "={{ $now.toFormat('yyyy-MM-dd HH:mm') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "addd16df-a00d-4148-a719-edededfc4b4f",
+      "name": "Execution Log",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1120,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"status\": \"error\",\n  \"errors\": \"{{ $json.errors }}\"\n}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "3ae8adb6-fd6a-4f59-a1f8-f79e1b3e4b2c",
+      "name": "Respond 400 Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        96,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "dlq-email",
+              "name": "email",
+              "value": "={{ $json.email || 'missing' }}",
+              "type": "string"
+            },
+            {
+              "id": "dlq-error",
+              "name": "error_reason",
+              "value": "={{ $json.errors }}",
+              "type": "string"
+            },
+            {
+              "id": "dlq-ts",
+              "name": "logged_at",
+              "value": "={{ $json.received_at }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b7ced991-1351-4801-a0f7-44384b717b8c",
+      "name": "Error DLQ Log",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        368,
+        256
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Intake (POST)": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize": {
+      "main": [
+        [
+          {
+            "node": "Is Payload Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Payload Valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Prepare AI Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare AI Prompt": {
+      "main": [
+        [
+          {
+            "node": "Score Lead with Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Lead with Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validate AI JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validate AI JSON": {
+      "main": [
+        [
+          {
+            "node": "Upsert Contact in HubSpot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Contact in HubSpot": {
+      "main": [
+        [
+          {
+            "node": "Execution Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 400 Bad Request": {
+      "main": [
+        [
+          {
+            "node": "Error DLQ Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5e721866-819d-4811-a7fb-6cbc59f758dd",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "6b276fae98c9457898d9dd644ed27b46d53f1e79f5eef9a77d9444f71a7a8575"
+  },
+  "nodeGroups": [
+    {
+      "id": "cef4ae29-95b7-46e1-831f-0afd188b48af",
+      "name": "Score lead with AI",
+      "nodeIds": [
+        "fbc9c6ae-dd4d-452b-96b9-33965d5ff2c2",
+        "6c7a1baf-b4d6-47c4-a896-dbc3dc46bdfd",
+        "33441329-bc5d-4657-8c71-9d16ec41817b"
+      ],
+      "description": "Builds a prompt from the lead, asks Gemini for a score and intent, then checks the JSON reply is valid"
+    },
+    {
+      "id": "d39c3b9f-3d7d-4b7d-8a61-951edc866ecd",
+      "name": "Sync lead to CRM",
+      "nodeIds": [
+        "6b352208-9fb6-41df-b086-6a7d4fa75f06",
+        "addd16df-a00d-4148-a719-edededfc4b4f"
+      ],
+      "description": "Creates or updates the HubSpot contact by email with the AI score and summary, then records the result"
+    },
+    {
+      "id": "32d58cde-3406-47d1-ba2d-2b15f7488f34",
+      "name": "Reject invalid lead",
+      "nodeIds": [
+        "3ae8adb6-fd6a-4f59-a1f8-f79e1b3e4b2c",
+        "b7ced991-1351-4801-a0f7-44384b717b8c"
+      ],
+      "description": "Replies 400 to the caller and records why the lead payload was rejected"
+    }
+  ],
+  "id": "VevINns4POkeUWFL",
+  "tags": []
+}
